@@ -12,13 +12,19 @@ internal sealed class Preferences
     public int Volume { get; set; } = 65;
     public int Repeat { get; set; }
     public bool Scope { get; set; }
+    public int? ArtworkMode { get; set; }
+    public bool Shuffle { get; set; }
+    public List<string> Favorites { get; set; } = [];
+    public double[] Equalizer { get; set; } = new double[5];
+    public double Speed { get; set; } = 1;
     public List<string> Queue { get; set; } = [];
     public string? LastFile { get; set; }
     [System.Text.Json.Serialization.JsonIgnore] public bool Filter24 => Format == "pcm24";
     [System.Text.Json.Serialization.JsonIgnore] public string SampleFormat => Filter24 ? "s32" : Format;
     public static readonly int[] Rates = [0,44100,48000,88200,96000,176400,192000,352800,384000];
     public static readonly string[] Formats = ["no","s16","pcm24","s32","float"];
-    private static string SettingsFile => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "XSlayer", "settings.json");
+    private static string SettingsFile => Path.Combine(Environment.GetEnvironmentVariable("XSLAYER_PROFILE_DIR") ??
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "XSlayer"), "settings.json");
     public static Preferences Read()
     {
         try
@@ -29,6 +35,11 @@ internal sealed class Preferences
             if (s.Device is null || !s.Device.StartsWith("wasapi/")) s.Device = "auto";
             s.Volume = Math.Clamp(s.Volume,0,100); s.Repeat = Math.Clamp(s.Repeat,0,2);
             s.Queue ??= [];
+            s.Favorites ??= [];
+            if (s.Equalizer?.Length != 5) s.Equalizer = new double[5];
+            for (int i = 0; i < s.Equalizer.Length; i++) s.Equalizer[i] = Math.Clamp(s.Equalizer[i], -12, 12);
+            s.ArtworkMode = Math.Clamp(s.ArtworkMode ?? (s.Scope ? 2 : 0), 0, 2);
+            if (!PlaybackSpeeds.Contains(s.Speed)) s.Speed = 1;
             return s;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return new(); }
@@ -43,10 +54,12 @@ internal sealed class Preferences
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
+    public static readonly double[] PlaybackSpeeds = [0.5, 0.75, 1, 1.25, 1.5, 2];
 }
-internal record MediaItem(string Path)
+internal sealed partial class MediaItem(string path) : System.ComponentModel.INotifyPropertyChanged
 {
-    public string Name => System.IO.Path.GetFileNameWithoutExtension(Path);
+    public string Path { get; } = path;
+    public string Name => Title ?? System.IO.Path.GetFileNameWithoutExtension(Path);
     public string Extension => System.IO.Path.GetExtension(Path).TrimStart('.').ToUpperInvariant();
     public string Icon => Movies.Contains(System.IO.Path.GetExtension(Path)) ? "\uE714" : "\uE8D6";
     public static readonly HashSet<string> Movies = new(".mp4 .mkv .mov .webm .avi .m4v .mpg .mpeg .ts .m2ts .mts .wmv .flv .vob .ogv .mxf .3gp .asf".Split(' '),StringComparer.OrdinalIgnoreCase);

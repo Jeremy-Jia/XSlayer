@@ -38,20 +38,35 @@ internal sealed class Mpv : IDisposable
             Option("audio-device", settings.Device); Option("audio-exclusive", settings.Exclusive ? "yes" : "no");
             Option("audio-samplerate", settings.Rate.ToString());
             if (settings.SampleFormat != "no") Option("audio-format", settings.SampleFormat);
-            var filters = Meter;
-            if (settings.Filter24)
-            {
-                var resample = settings.Rate > 0 ? $"aresample={settings.Rate}," : "";
-                // PCM24 uses 24 significant bits in a signed 32-bit sample.
-                const string pcm24 = "aeval=exprs='clip(round(val(ch)*8388608),-8388608,8388607)/8388608':c=same,aformat=sample_fmts=s32";
-                filters = $"@pcm24:lavfi=[{resample}{pcm24}]," + Meter;
-            }
-            Option("af", filters);
+            Option("af", Filters(settings, settings.Equalizer));
+            Option("speed", settings.Speed.ToString(CultureInfo.InvariantCulture));
             Option("volume", settings.Volume.ToString(CultureInfo.InvariantCulture));
             Check(mpv_initialize(handle));
         }
         catch { Dispose(); throw; }
     }
+    public static readonly int[] Frequencies = [80, 250, 1000, 4000, 12000];
+    private static string Filters(Preferences settings, double[] gains)
+    {
+        var filters = new List<string>();
+        if (gains.Any(g => g != 0))
+        {
+            // Allow headroom for overlapping boosts before returning to integer PCM.
+            var eq = new List<string> { "volume=" + (-Math.Max(0, gains.Max())).ToString(CultureInfo.InvariantCulture) + "dB" };
+            for (int i = 0; i < Frequencies.Length; i++)
+                if (gains[i] != 0) eq.Add(FormattableString.Invariant($"equalizer=f={Frequencies[i]}:t=o:w=1:g={gains[i]}"));
+            filters.Add("@tone:lavfi=[" + string.Join(",", eq) + "]");
+        }
+        if (settings.Filter24)
+        {
+            var resample = settings.Rate > 0 ? $"aresample={settings.Rate}," : "";
+            const string pcm24 = "aeval=exprs='clip(round(val(ch)*8388608),-8388608,8388607)/8388608':c=same,aformat=sample_fmts=s32";
+            filters.Add($"@pcm24:lavfi=[{resample}{pcm24}]");
+        }
+        filters.Add(Meter);
+        return string.Join(",", filters);
+    }
+    public void ApplyEqualizer(Preferences settings, double[] gains) => Set("af", Filters(settings, gains));
     private void Option(string name, string value)
     {
         int error = mpv_set_option_string(handle, name, value);

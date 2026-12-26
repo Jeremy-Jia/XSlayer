@@ -40,6 +40,59 @@ internal sealed class PanelDialog : Window
         row.Children.Add(cancel); row.Children.Add(apply); form.Children.Add(row);
     }
     private static string Value(ComboBox box) => ((Choice)box.SelectedItem).Key;
+    private static readonly Dictionary<string,double[]> Presets = new()
+    {
+        ["直通"] = [0, 0, 0, 0, 0],
+        ["低频增强"] = [5, 2, 0, 0, 0],
+        ["人声突出"] = [-2, -1, 2, 3, 0],
+        ["明亮"] = [-1, 0, 0, 2, 4]
+    };
+    public static string PresetName(double[] values) =>
+        Presets.FirstOrDefault(pair => pair.Value.SequenceEqual(values)).Key ?? "自定义";
+
+    public static void Equalizer(Window owner, double[] gains, Action<double[]> apply)
+    {
+        var dlg = new PanelDialog(owner,"五段均衡器");
+        var working = (double[])gains.Clone();
+        var graph = new GainPlot { Height = 78, Margin = new Thickness(0, 8, 0, 0) };
+        graph.Set(working); dlg.form.Children.Add(graph);
+        var presets = Presets.Keys.Append("自定义").Select(name => new Choice(name, name)).ToList();
+        var picker = dlg.Select("预设", presets, PresetName(working));
+        Slider[] sliders = new Slider[5];
+        bool syncing = false;
+        for (int i = 0; i < sliders.Length; i++)
+        {
+            int band = i;
+            var row = new DockPanel { Margin = new Thickness(0, 8, 0, 0) };
+            int hz = Mpv.Frequencies[i];
+            string label = hz < 1000 ? hz + " Hz" : hz / 1000 + " kHz";
+            row.Children.Add(new TextBlock {Text=label,Width=58});
+            var value = new TextBlock { Width=54, TextAlignment=TextAlignment.Right };
+            void UpdateLabel() => value.Text = working[band].ToString("+0;-0;0") + " dB";
+            UpdateLabel(); DockPanel.SetDock(value,Dock.Right); row.Children.Add(value);
+            var slider = new Slider { Minimum=-12, Maximum=12, TickFrequency=1, IsSnapToTickEnabled=true, Value=working[i] };
+            System.Windows.Automation.AutomationProperties.SetName(slider,label);
+            slider.ValueChanged += (_, _) =>
+            {
+                working[band] = Math.Round(slider.Value); UpdateLabel(); graph.Set(working);
+                if (syncing) return;
+                syncing = true;
+                picker.SelectedItem = presets.First(p => p.Key == PresetName(working));
+                syncing = false;
+            };
+            sliders[i] = slider; row.Children.Add(slider); dlg.form.Children.Add(row);
+        }
+        picker.SelectionChanged += (_, _) =>
+        {
+            if (syncing || !Presets.TryGetValue(Value(picker), out var preset)) return;
+            syncing = true;
+            for (int i = 0; i < sliders.Length; i++) sliders[i].Value = preset[i];
+            syncing = false;
+        };
+        dlg.Note("调节范围为 ±12 dB。提升频段时会自动预留增益余量，选择「直通」可关闭均衡处理。");
+        dlg.Actions(() => apply(working));
+        dlg.ShowDialog();
+    }
     public static bool Output(Window owner,Preferences prefs,JsonElement devices)
     {
         var dlg=new PanelDialog(owner,"音频输出设置");
